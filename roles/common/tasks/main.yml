@@ -1,6 +1,13 @@
 #SPDX-License-Identifier: MIT-0
 ---
 # tasks file for common
+- name: Remove development packages shipped with the box (they pin openssl-libs and block updates)
+  ansible.builtin.dnf:
+    name:
+      - kernel-devel
+      - openssl-devel
+    state: absent
+
 - name: Update system
   ansible.builtin.dnf:
     name: "*"

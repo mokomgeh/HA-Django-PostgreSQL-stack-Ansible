@@ -4,13 +4,7 @@
 - name: Install OS packages needed to build/run the app (nginx, gcc, headers)
   ansible.builtin.dnf:
     name:
-      # - python3
-      # - python3-pip
-      - python3-devel
-      - gcc
       - nginx
-      - libpq-devel
-      - openssl-devel
       - rsync
     state: present
 

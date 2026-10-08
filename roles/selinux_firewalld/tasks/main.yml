@@ -50,11 +50,12 @@
   loop: "{{ groups['loadbalancer'] | map('extract', hostvars, 'ansible_host') | list }}"
   when: "'webservers' in group_names"
 
-- name: "allow haproxy to connect out to any port"
-  ansible.posix.seboolean:
-    name: haproxy_connect_any
-    state: true
-    persistent: true  
+- name: "SELinux: label the HAProxy stats port so HAProxy may bind it"
+  community.general.seport:
+    ports: "{{ haproxy_stats_port }}"
+    proto: tcp
+    setype: http_port_t
+    state: present
   when: "'loadbalancer' in group_names"
 
 ### Tasks related to webserver nodes
@@ -69,16 +70,17 @@
     - https
   when: "'webservers' in group_names"
 
-- name: "allow httpd/nginx to make network connections"
-  ansible.posix.seboolean:
-    name: httpd_can_network_connect
-    state: true
-    persistent: true
+- name: "SELinux: label Gunicorn's port (8000) as a web port so Nginx can proxy to it"
+  community.general.seport:
+    ports: "{{ django_app_port }}"
+    proto: tcp
+    setype: http_port_t
+    state: present
   when: "'webservers' in group_names"
 
-- name: "allow httpd/nginx to connect specifically to database ports"
+- name: "SELinux: allow Nginx to proxy to web ports only (paired with the label above)"
   ansible.posix.seboolean:
-    name: httpd_can_network_connect_db
+    name: httpd_can_network_relay
     state: true
     persistent: true
   when: "'webservers' in group_names"

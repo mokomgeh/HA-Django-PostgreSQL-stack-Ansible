@@ -14,12 +14,6 @@
       - policycoreutils-python-utils
     state: present
 
-- name: Start the Haproxy Load balancer
-  ansible.builtin.service:
-    name: haproxy
-    state: started
-    enabled: true
-
 - name: deploy haproxy configuration
   ansible.builtin.template:
     src: haproxy.cfg.j2
@@ -27,4 +21,12 @@
     mode: "0644"
     validate: haproxy -c -f %s
   notify: reload haproxy
+
+- name: Start the Haproxy Load balancer
+  ansible.builtin.service:
+    name: haproxy
+    state: started
+    enabled: true
+
+
 
