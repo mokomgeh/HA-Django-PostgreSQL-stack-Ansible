@@ -1,54 +1,51 @@
 # HA-Django-PostgreSQL-stack-Ansible
-This is a 4-node, highly available web stack built and automated with Ansible on RockyLinux 9. It's a hands-on project (my first after my RHCE certification) applying my RHCSA / RHCE material to a real world multi-tier architecture.
+This is a 4-node, web stack with a highly available application tier built and automated with Ansible on RockyLinux 9. It's a hands-on project (my first after my RHCE certification) applying my RHCSA / RHCE material to a real world multi-tier architecture.
 The nodes are:
 - 1 Load balancer (HAProxy)
 - 2 Webservers (Django application + Nginx and Gunicorn)
 - 1 PostgreSQL database
 
-# Why I am building this project
+## A capstone project after earning my RHCE, applying RHCSA/RHCE skills (Ansible, SELinux, firewalld, systemd) to a production-style multi-tier deployment.
 I want to prove to myself that I can apply the skills I learned while studying for my certification to build a real-life working project. I also want some technical visibility to companies and hiring managers  
 
-# What this project demonstrates
-- Multi tier infrastructure automation with resuable Ansible roles (database, webserver, haproxy, selinux_firewalld)
+## What this project demonstrates
+- Multi tier infrastructure automation with reusable Ansible roles (database, webserver, haproxy, selinux_firewalld)
 - Load balancing with active HTTP health checks that fail a node when it cannot be reached
-- Running a real-world application stack with SELinux enforcing, using booleans and file contexts instead of disabling it
+- Running a real-world application stack with SELinux enforcing, using "port labels", "file contexts" and "single boolean" instead of disabling it
 - Host firewalls with firewalld, including source-restricted rich rules for the database port
 - Secrets management with ansible-vault
 - Idempotent provisioning: safe to re-run at any time
-- Serving Django in production style: Nginx -> Gunicorn (systemd unit) -> django, with static  files collected and migrations run once per deploy
+- Serving Django in production style: Nginx -> Gunicorn (systemd unit) -> django, with static files collected and migrations run once per deploy
 
-# Project Architecture
-<img width="252" height="422" alt="Project structure" src="https://github.com/user-attachments/assets/8c63d22b-18d1-4235-bdcf-b6ab54d16244" />
+## Architecture
 
-# Stack
-1. OS                    -      RockyLinux 9 
-2. Provisioning          -      Ansible (Automation)
-3. Load Balancer         -      HAProxy (Web traffic distribution)
-4. App Server            -      Django (Web app backend)
-5. Web Server            -      Nginx (Reverse proxy)
-6. Database              -      PostgreSQL 16 (Database Storage)
-7. Security              -      SELinux & Firewalld (Mandatory Access control)
+![Architecture](architecture.png)
 
-# Project Tasks
+## Stack
+1. OS                   -      RockyLinux 9 
+2. Provisioning         -      Ansible (Automation)
+3. Load Balancer        -      HAProxy (Web traffic distribution)
+4. App Server           -      Gunicorn
+4. Framework            -      Django (Web app backend)
+5. Web Server           -      Nginx (Reverse proxy)
+6. Database             -      PostgreSQL 16 (Database Storage)
+7. Security             -      SELinux (Mandatory Access control) & Firewalld (Host firewall)
+
+## Project Tasks
 1. VM provisioning and ansible base configuration (ansible.cfg file, inventories and ssh connection)
 2. ansible node general configurations
 3. database node configuration (Posgresql installation and configuration.)
 4. webserver nodes configuration (django and nginx setup and configuration)
 5. load balancer configuration (configure HAProxy)
-6. Code optimization
-7. Bug fixes
 
-# Design Decisions
+## Design Decisions
 - SELinux enforcing, not disabled. Instead of turning SELinux off to make the project work easily, each node gets exactly the permissions it needs
-    . haproxy_connect_any lets HAProxy reach it's backends
-    . httpd_can_network_connect and httpd_can network_connect_db let Nginx proxy to Gunicorn and the app  reach PostgreSQL
-    . Custom file contexts (httpd_sys_content_t, httpd_log_t) let Nginx serve the app's static files and write logs outside the default paths
+    . ports 8000 and 8404 are labelled as http_port_t
+    . httpd_can_network_relay is used so nginx can act as a reverse proxy
  
 - Database locked down in two layers
-    . pg_hba.conf only accepts the app's user (django), from the web nodes' IPs, using the scram-sha-256
+    . pg_hba.conf only accepts the app's user (django), from the web nodes' IPs, using scram-sha-256
     . a firewalld rich rule only opens 5432 to those same IPs
-
-- Database port is open only to webserver IPs only
 
 - Load Balancer Health Checks that don't just check if a port is open but rather whether the application can actually reach the database
 
@@ -64,53 +61,160 @@ I want to prove to myself that I can apply the skills I learned while studying f
     . HAProxy config is validated (haproxy -c) before it's installed
     . Database migrations run on a single node (run_once) to avoid race conditions
 
+## How it works
+Clients reach the stack only through HAProxy on the load balancer (`192.168.56.4:80`), which distributes requests round-robin across the two web nodes. Each web node runs Nginx on port 80, which proxies to Gunicorn on `127.0.0.1:8000`, which runs the Django app. Both web nodes use the same PostgreSQL 16 database on `db`, so data stays consistent whichever node serves a request.
 
-# How to run the Project
-## Prerequisites
+HAProxy checks each backend with `GET /health/` every 5 seconds. That endpoint runs `SELECT 1` against the database, so it only passes when **the app can reach PostgreSQL, not just when the port is open**. A node is removed after 3 failed checks (about 15 seconds) and returns after 2 successful ones.
+
+The inventory drives the configuration. The HAProxy backend list, the `pg_hba.conf` entries and the firewalld rule for port 5432 are all generated from the `webservers` inventory group, so nothing lists the web nodes by hand.
+
+> **Note:** Submitting a note sends two requests: a POST and then a redirect (GET). Round-robin can send them to different nodes, so a note may show "created on web2" while the page says "handled by web1". This is expected and shows the load balancing at work.
+
+### Adding a third web server
+
+1. Add a VM to the `Vagrantfile`:
+   ```ruby
+   config.vm.define "web3" do |web3|
+       web3.vm.hostname = "web3"
+       web3.vm.network "private_network", ip: "192.168.56.8"
+   end
+   ```
+2. Add it to the `[webservers]` group in `inventory/hosts`:
+   ```ini
+   web3 ansible_host=192.168.56.8
+   ```
+3. Boot it and run the playbook again:
+   ```bash
+   vagrant up web3
+   ansible-playbook playbooks/main.yml
+   ```
+
+HAProxy, `pg_hba.conf` and the database firewall rule pick up web3 automatically. Check that it shows as UP on the stats page.
+
+
+## How to run the Project
+### Prerequisites
 - A linux host with KVM/libvirt (built and tested on Fedora)
 - Vagrant with vagrant-libvirt plugin
 - Ansible
 - About 4GB of free RAM on host machine (4VMs x 1 GB)
 
-## 1 .Clone the repo and boot the VMs
+### 1 .Clone the repo and boot the VMs
+```bash
 git clone https://github.com/mokomgeh/HA-Django-PostgreSQL-stack-Ansible.git
 cd HA-Django-PostgreSQL-stack-Ansible
 vagrant up
+```
 
-## 2. Install the required Ansible collections
+### 2. Install the required Ansible collections
+```bash
 ansible-galaxy collection install -r collections/requirements.yml   
+```
 
-## 3. Create your own secrets.
-The commited vault.yml (in inventory/group_vars/all/vault.yml) is encrypted with my password, so replace it with your own
+### 3. Create your own secrets.
+The committed vault.yml (in inventory/group_vars/all/vault.yml) is encrypted with my password, so replace it with your own. `ansible.cfg` reads the vault password from `.vault_pass`, which is git-ignored.
+Run the following commands:  
+
+```bash
 echo 'your-vault-password' > .vault_pass && chmod 600 .vault_pass
 rm inventory/group_vars/all/vault.yml
 ansible-vault create inventory/group_vars/all/vault.yml
+```
 
 Add these keys to the vault file
-
+```yaml
 vault_postgresql_password: "change-me"
 vault_django_secret_key: "a-long-random-string"
 vault_haproxy_stats_password: "change-me"
+```
 
-## 4. Run the playbook
-ansible-playbook playbooks/main.yml
+### 4. Run the playbook
 
-# Verify it works
-The app: open http://192.168.56.4/ and refresh a few times. The "server by" hostname alternates between web1 and web2
+`ansible-playbook playbooks/main.yml`
 
-For the HAProxy stats, because it is bound to our localhost and accessed through SSH tunnel, from the host machine, run "vagrant ssh lb -- -L 8404:127.0.0.1:8404", the open http://localhost:8404/stats
+## Verify it works
 
-Idempotency test: Run the playbook a second time and you'll notice the recap shows little or no changed.
+**The app:** open http://192.168.56.4/ and refresh a few times. The "handled by" hostname alternates between web1 and web2
 
-# Failover Tests
+**HAProxy Stats:** only listens on localhost because it is bound to it, so open an SSH tunnel from your host:
+
+```bash
+vagrant ssh lb -- -L 8404:127.0.0.1:8404
+```
+
+Then open http://localhost:8404/stats.
+
+**Idempotency test:** Run the playbook a second time and you'll notice the recap shows changed=0.
+
+## Failover Tests
 | Test | How | Expected result |
 |------------------|------------------------------------------------------|-----------------|
 | App process dies | `vagrant ssh web1 -c "sudo systemctl stop gunicorn"` | web1 turns red on the stats page within ~15 s; all traffic goes to web2 with no errors |
 | Whole node dies | `vagrant halt web2` | Same as above for web2 |
 | Recovery | `vagrant up web2` or restart gunicorn | Node passes 2 health checks and rejoins the pool |
 | Database down | `vagrant ssh db -c "sudo systemctl stop postgresql-16"` | Both web nodes fail health checks and HAProxy returns 503. This is expected, because the database is a single point of failure (see below) |
+| `missing required arguments: login_db` on a fresh install | `community.postgresql` 4.0 renamed a module parameter, and `requirements.yml` allowed any newer version | Switched to `login_db` and pinned the collection to `>=4.0.0,<5.0.0` ([details](#troubleshooting)) |
+| `Depsolve Error` on some nodes during "Update system" | Rocky mirrors were partly synced, so BaseOS and AppStream had mismatched `python3` builds | Added `nobest: true` and retries to the update task ([details](#troubleshooting)) |
 
-# Known limitations
+
+## What I learned
+
+- **Ansible beyond the exam.** Structuring a multi-node deployment into reusable roles, deriving configuration from inventory (HAProxy backends, `pg_hba.conf` entries and firewall rules are all generated from the `webservers` group), and keeping every task idempotent.
+- **Production-style PostgreSQL.** Tuning `postgresql.conf`, restricting access in `pg_hba.conf` with `scram-sha-256`, and backing that up with firewalld source rules.
+- **Deploying Django properly.** Nginx → Gunicorn (systemd) → Django, with static files collected and migrations run once per deploy.
+- **SELinux in enforcing mode.** The most challenging part of the project. I initially disabled SELinux to get the stack working, then re-enabled it and resolved each denial with the narrowest permission that worked, rather than broad booleans. I debugged layer by layer: `journalctl -xeu <service>` for startup failures and `curl` against each hop (HAProxy → Nginx → Gunicorn) to isolate where requests failed.
+
+### Issues I hit and how I fixed them
+
+| Symptom | Root cause | Fix |
+|---|---|---|
+| Nginx failed to start: `open() ".../logs/nginx-access.log" failed (13: Permission denied)` | Custom log directory was not labelled for web server writes | Labelled the logs directory `httpd_log_t` (webserver role) |
+| Nginx returned `502 Bad Gateway`; HAProxy marked both backends down, while Gunicorn responded on `127.0.0.1:8000` | SELinux blocked Nginx from connecting to port 8000, which is not a web port in the default policy | First used `httpd_can_network_connect` (too broad). Final fix: label port 8000 as `http_port_t` and enable `httpd_can_network_relay` |
+| HAProxy: `cannot bind socket (Permission denied) [127.0.0.1:8404]` followed by `Some protocols failed to start their listeners! Exiting` | SELinux did not allow HAProxy to bind the stats port | First used `haproxy_connect_any` (too broad). Final fix: label port 8404 as `http_port_t` |
+| systemd reported HAProxy healthy, but nothing listened on port 80 | The role started HAProxy before deploying its config; when the reload failed, it kept running the package default | Reordered the role to deploy and validate the config (`haproxy -c`) before starting the service |
+
+## Troubleshooting
+
+### `missing required arguments: login_db` (database role)
+
+**Cause:** `community.postgresql` 4.0.0 removed the old `database`/`db` parameter names from `postgresql_privs` and replaced them with `login_db`. `requirements.yml` allowed any version from 3.0.0 up, so a fresh install got 4.x and the old parameter name stopped working.
+
+**Fix:** The role now uses `login_db`, and the collection is pinned to a known major version:
+
+```yaml
+- name: community.postgresql
+  version: ">=4.0.0,<5.0.0"
+```
+
+The pin means a new major release can't change module parameters without warning. When a new major version comes out, read its changelog, update the role and raise the pin on purpose. To reinstall the pinned versions:
+
+```bash
+ansible-galaxy collection install -r collections/requirements.yml --force
+```
+
+### `Depsolve Error` during "Update system" on some nodes
+
+**Cause:** Each VM gets its packages from a Rocky Linux mirror picked from a list, so different VMs can use different mirrors. Right after a package update is released, a mirror may have the new version in BaseOS but not in AppStream, or the other way round. Packages that must match exactly (such as `python3` and `python-unversioned-command`) then can't be resolved. Some nodes succeed and others fail even though they start from the same image.
+
+**Fix:** The update task uses `nobest: true`, so dnf installs the newest set of packages that fit together instead of failing. It also retries with refreshed repo data:
+
+```yaml
+- name: Update system
+  ansible.builtin.dnf:
+    name: "*"
+    state: latest
+    update_cache: true
+    nobest: true
+  register: dnf_update
+  retries: 3
+  delay: 30
+  until: dnf_update is succeeded
+```
+
+If it still fails, wait a few hours for the mirrors to catch up, or run `sudo dnf clean all` on the failing node and run the playbook again. Taking a snapshot after a good first run (`vagrant snapshot save clean`) avoids downloading every update again each time you rebuild.
+
+
+## Known limitations
 
 This is a lab project, and these are deliberate scope limits I plan to address:
 
@@ -118,21 +222,3 @@ This is a lab project, and these are deliberate scope limits I plan to address:
 - **HTTP only.** There is no TLS yet.
 - **No automated tests or CI yet.**
 - **No backups or monitoring yet.**
-
-# What I learned
-
-Building this project I learned several things:
-
-- I got an insight in how ansible is used in a real-world application. I tried to use as many ansible concepts as possible to thoroughly understand and see it's implementation
-- I learned how to setup, configure (postgresql.conf) and secure (in pg_hba.conf) a database for a production application and not just for local use
-- How to deploy a django application for real world use using nginx and gunicorn
-- I learned SELinux labelling and boolean and applied those in the application. This was a huge learning curve for me as I found SELinux challenging. I had initially disabled SELinux for easy testing of the app as I developped it but it wouldn't be a useful production type application if security was disabled so I decided to implement it. This was the most challenging aspect of this project. Below are some of the major SELinux hurdles I ran into, when trying to test and debug to make the project run:
-    a. I noticed my webserver nodes specifically kept failing. During debugging, I noticed Nginx couldn't start. The task to Enable and start Nginx kept failing. Logging into a webserver node and running "**sudo journalctl -xeu nginx.service**", I could see the error " **web1 nginx[57689]: nginx: [emerg] open() "/opt/django/myproject/logs/nginx-access.log" failed (13: Permission denied) **". This was because, I had configured it to use custom directories and that directory (/opt/django/myproject/logs) is not labelled with httpd_log_t which enables the webserver to write logs to it. I fixed that by labelling the directories with httpd_log_t (in the webserver roles/tasks/main.yml)
-    b. After fixing the above issue, I also noticed Nginx starts however this time, every request returned a 502 Bad Gateway, Health checks failed. Logging into a webserver node and running "**curl -i http://localhost/server/ (Nginx answers, but with: HTTP/1.1 502 Bad Gateway)** ", testing gunicorn (curl -s http://127.0.0.1:8000/server/) on the otherhand printed the webserver name indicating gunicorn is fine HAProxy marked both webserver nodes down and the app displayed a **503 Service Unavailable error** . I realized this was because nginx couldn't proxy or bind to port 8000 (Gunicorn's default port) because it wasn't explicitly labelled as a web port (8000 is not among the default ports labelled with httpd_port_t). I initially fixed this by allowing nginx to make network connections by setting the boolean "httpd_can_network_connect" to true (which worked) but I later refined it to allowing just the django project's app port to be labelled with httpd_port_t (selinux_firewalld role/tasks/main.yml) to make the setup more secure, then I set httpd_can_network_relay boolean to on so SELinuxs can allow Nginx to act as the reverse proxy. This fixed the issue
-    c. The other major issue I noticed after fixing the 2 above was my project still wouldn't start. logging into my webserver nodes, gunicorn and nginx were working fine. However, logging into the loadbalancer node, I noticed HAProxy was active and running but I was getting " **cannot bind socket (Permission denied) for [127.0.0.1:8404]**" error. SELinux was denying HAProxy permission to bind to port 8404 (stats port). When one listener fails, HAProxy refuses to run the whole config. Error "Some protocols failed to start their listeners!. Exiting". Similar to the above solution, I initially fixed this by setting the boolean "haproxy_connect_any" to true but later refined it (as a security reason) to labelling only the stats port (8404) with http_port_t (selinux_firewalld role/tasks/main.yml). 
-    d. While troubleshooting "c", I noticed because of the order in which I wrote my tasks, my role starts HAProxy before deploying my config, and as a result, it first ran with the package's default config. When the reload with my config failed, HAProxy kept running the old one, so systemd reported it as healthy while nothing listened on port 80. As a fix, I reordered the role to deploy the config before starting the service, so it never runs on the default config.
-
-
-# What I will do differently if I had to start over
-
-The biggest adjustment I will make will be designing and building this project with security as the fundamental pillar rather than thinking of it as an add-on

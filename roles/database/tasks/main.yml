@@ -87,7 +87,7 @@
 
 - name: grant schema privileges to the app role
   community.postgresql.postgresql_privs:
-    database: "{{ postgresql_db }}"
+    login_db: "{{ postgresql_db }}"
     state: present
     type: schema
     obj: public

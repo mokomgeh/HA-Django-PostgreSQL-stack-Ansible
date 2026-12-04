@@ -12,6 +12,12 @@
   ansible.builtin.dnf:
     name: "*"
     state: latest
+    update_cache: true
+    nobest: true # Use newest packages that fit together instead of failing
+  register: dnf_update
+  retries: 3
+  delay: 30
+  until: dnf_update is succeeded
 
 - name: Add Epel repository and baseline packages
   ansible.builtin.dnf:
