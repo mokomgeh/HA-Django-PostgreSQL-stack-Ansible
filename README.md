@@ -1,15 +1,16 @@
 # HA-Django-PostgreSQL-stack-Ansible
-This is a 4-node, web stack with a highly available application tier built and automated with Ansible on RockyLinux 9. It's a hands-on project (my first after my RHCE certification) applying my RHCSA / RHCE material to a real world multi-tier architecture.
+
+This is a 4-node, web stack with a highly available application tier built and automated with Ansible on Rocky Linux 9. It's a hands-on project (my first after earning my RHCE certification) applying my RHCSA / RHCE material to a production-style multi-tier deployment.
+
 The nodes are:
+
 - 1 Load balancer (HAProxy)
 - 2 Webservers (Django application + Nginx and Gunicorn)
 - 1 PostgreSQL database
 
-## A capstone project after earning my RHCE, applying RHCSA/RHCE skills (Ansible, SELinux, firewalld, systemd) to a production-style multi-tier deployment.
-I want to prove to myself that I can apply the skills I learned while studying for my certification to build a real-life working project. I also want some technical visibility to companies and hiring managers  
-
 ## What this project demonstrates
-- Multi tier infrastructure automation with reusable Ansible roles (database, webserver, haproxy, selinux_firewalld)
+
+- Multi tier infrastructure automation with reusable Ansible roles (`common`, `selinux_firewalld`, `database`, `webserver`, `haproxy`)
 - Load balancing with active HTTP health checks that fail a node when it cannot be reached
 - Running a real-world application stack with SELinux enforcing, using "port labels", "file contexts" and "single boolean" instead of disabling it
 - Host firewalls with firewalld, including source-restricted rich rules for the database port
@@ -24,46 +25,59 @@ I want to prove to myself that I can apply the skills I learned while studying f
 ![Architecture](pics/Index.png)
 
 ## Stack
-1. OS                   -      RockyLinux 9 
-2. Provisioning         -      Ansible (Automation)
-3. Load Balancer        -      HAProxy (Web traffic distribution)
-4. App Server           -      Gunicorn
-4. Framework            -      Django (Web app backend)
-5. Web Server           -      Nginx (Reverse proxy)
-6. Database             -      PostgreSQL 16 (Database Storage)
-7. Security             -      SELinux (Mandatory Access control) & Firewalld (Host firewall)
 
-## Project Tasks
-1. VM provisioning and ansible base configuration (ansible.cfg file, inventories and ssh connection)
-2. ansible node general configurations
-3. database node configuration (Posgresql installation and configuration.)
-4. webserver nodes configuration (django and nginx setup and configuration)
-5. load balancer configuration (configure HAProxy)
+| Layer | Technology |
+|---|---|
+| OS | Rocky Linux 9 |
+| Provisioning | Ansible, Vagrant + libvirt |
+| Load balancer | HAProxy |
+| Web server | Nginx (reverse proxy) |
+| App server | Gunicorn |
+| Framework | Django |
+| Database | PostgreSQL 16 |
+| Security | SELinux (mandatory access control), firewalld (host firewall) |
+
+## Repository layout
+
+```text
+.
+├── Vagrantfile                  # the 4 VMs and their private IPs
+├── ansible.cfg                  # inventory, vault password file, SSH settings
+├── collections/requirements.yml # pinned Ansible collections
+├── inventory/
+│   ├── hosts.ini                # loadbalancer, webservers and database groups
+│   └── group_vars/              # variables per group, plus the vault in all/
+├── playbooks/main.yml           # runs every role in order
+├── roles/
+│   ├── common/                  # packages, updates, app user
+│   ├── selinux_firewalld/       # SELinux enforcing, port labels, firewall rules
+│   ├── database/                # PostgreSQL install, config, database and user
+│   ├── webserver/               # Django app, Gunicorn, Nginx
+│   └── haproxy/                 # load balancer and stats page
+└── django_app/                  # the demo notes app
+```
 
 ## Design Decisions
-- SELinux enforcing, not disabled. Instead of turning SELinux off to make the project work easily, each node gets exactly the permissions it needs
-    . ports 8000 and 8404 are labelled as http_port_t
-    . httpd_can_network_relay is used so nginx can act as a reverse proxy
- 
-- Database locked down in two layers
-    . pg_hba.conf only accepts the app's user (django), from the web nodes' IPs, using scram-sha-256
-    . a firewalld rich rule only opens 5432 to those same IPs
 
-- Load Balancer Health Checks that don't just check if a port is open but rather whether the application can actually reach the database
-
-- Load Balancer stats page is bound to localhost and accessed through an SSH tunnel, so there's no admin surface on the network
-
-- The webserver nodes are only accessible through the load balancer's IP with a firewalld rich rule
-
-- Secrets never in plain text. The database password, Django secret key and HAProxy stats password live in an Ansible vault file. They're rendered onto the web nodes as a 0600 .env file which is owned by the app user and tasks that touch them use no_log
-
-- Safe to rerun
-    . initdb only runs if the cluster doesn't exist
-    . The virtualenv is only created once
-    . HAProxy config is validated (haproxy -c) before it's installed
-    . Database migrations run on a single node (run_once) to avoid race conditions
+- **SELinux enforcing, not disabled.** Instead of turning SELinux off to make the project work, each node gets only the permissions it needs:
+  - ports 8000 (Gunicorn) and 8404 (HAProxy stats) are labelled `http_port_t`
+  - `httpd_can_network_relay` lets Nginx act as a reverse proxy
+  - custom file contexts (`httpd_sys_content_t`, `httpd_log_t`) let Nginx serve the app's static files and write logs outside the default paths
+- **Database locked down in two layers:**
+  - `pg_hba.conf` only accepts the app's user, from the web nodes' IPs, using `scram-sha-256`
+  - a firewalld rich rule only opens port 5432 to those same IPs
+- **Health checks that test the whole path.** HAProxy doesn't just check that a port is open. It checks that the application can actually reach the database.
+- **No admin surface on the network.** The HAProxy stats page is bound to localhost and reached through an SSH tunnel.
+- **Web nodes reachable only through the load balancer.** A firewalld rich rule allows port 80 on the web nodes from the load balancer's IP only.
+- **Secrets never in plain text.** The database password, Django secret key and HAProxy stats password live in an Ansible vault file. They are rendered onto the web nodes as a `0600` `.env` file owned by the app user, and tasks that handle them use `no_log`.
+- **Safe to re-run:**
+  - `initdb` only runs if the cluster doesn't exist
+  - the virtualenv is only created once
+  - the HAProxy config is validated (`haproxy -c`) before it is installed
+  - database migrations run on a single node (`run_once`) to avoid race conditions
 
 ## How it works
+
 Clients reach the stack only through HAProxy on the load balancer (`192.168.56.4:80`), which distributes requests round-robin across the two web nodes. Each web node runs Nginx on port 80, which proxies to Gunicorn on `127.0.0.1:8000`, which runs the Django app. Both web nodes use the same PostgreSQL 16 database on `db`, so data stays consistent whichever node serves a request.
 
 HAProxy checks each backend with `GET /health/` every 5 seconds. That endpoint runs `SELECT 1` against the database, so it only passes when **the app can reach PostgreSQL, not just when the port is open**. A node is removed after 3 failed checks (about 15 seconds) and returns after 2 successful ones.
@@ -95,13 +109,16 @@ HAProxy, `pg_hba.conf` and the database firewall rule pick up web3 automatically
 
 
 ## How to run the Project
+
 ### Prerequisites
+
 - A linux host with KVM/libvirt (built and tested on Fedora)
 - Vagrant with vagrant-libvirt plugin
 - Ansible
 - About 4GB of free RAM on host machine (4VMs x 1 GB)
 
 ### 1 .Clone the repo and boot the VMs
+
 ```bash
 git clone https://github.com/mokomgeh/HA-Django-PostgreSQL-stack-Ansible.git
 cd HA-Django-PostgreSQL-stack-Ansible
@@ -109,11 +126,13 @@ vagrant up
 ```
 
 ### 2. Install the required Ansible collections
+
 ```bash
 ansible-galaxy collection install -r collections/requirements.yml   
 ```
 
 ### 3. Create your own secrets.
+
 The committed vault.yml (in inventory/group_vars/all/vault.yml) is encrypted with my password, so replace it with your own. `ansible.cfg` reads the vault password from `.vault_pass`, which is git-ignored.
 Run the following commands:  
 
@@ -149,6 +168,7 @@ Then open http://localhost:8404/stats.
 **Idempotency test:** Run the playbook a second time and you'll notice the recap shows changed=0.
 
 ## Failover Tests
+
 | Test | How | Expected result |
 |------------------|------------------------------------------------------|-----------------|
 | App process dies | `vagrant ssh web1 -c "sudo systemctl stop gunicorn"` | web1 turns red on the stats page within ~15 s; all traffic goes to web2 with no errors |
