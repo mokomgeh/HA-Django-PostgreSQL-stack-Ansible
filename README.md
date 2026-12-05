@@ -19,7 +19,9 @@ I want to prove to myself that I can apply the skills I learned while studying f
 
 ## Architecture
 
-![Architecture](architecture.png)
+![Architecture](pics/architecture.png)
+
+![Architecture](pics/Index.png)
 
 ## Stack
 1. OS                   -      RockyLinux 9 
@@ -156,6 +158,12 @@ Then open http://localhost:8404/stats.
 | `missing required arguments: login_db` on a fresh install | `community.postgresql` 4.0 renamed a module parameter, and `requirements.yml` allowed any newer version | Switched to `login_db` and pinned the collection to `>=4.0.0,<5.0.0` ([details](#troubleshooting)) |
 | `Depsolve Error` on some nodes during "Update system" | Rocky mirrors were partly synced, so BaseOS and AppStream had mismatched `python3` builds | Added `nobest: true` and retries to the update task ([details](#troubleshooting)) |
 
+
+![Failover Tests](pics/gunicorn_stopped_node1.png)
+`sudo systemctl stop gunicorn`
+
+![Failover Tests](pics/database_down.png)
+`vagrant ssh db -c "sudo systemctl stop postgresql-16"`
 
 ## What I learned
 
